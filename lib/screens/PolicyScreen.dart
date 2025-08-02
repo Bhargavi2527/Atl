@@ -103,15 +103,44 @@ class _PolicyDialogState extends State<PolicyDialog> {
   Future<void> _handlePolicyAcceptance() async {
     try {
       if (_userController.isPolicyAccepted.value != true) {
+        print('Starting policy acceptance...');
+
         final success = await _userController.acceptPolicy();
+        print('Policy acceptance result: $success');
+
         if (success) {
           _userController.shouldShowDialog.value = false;
+          print('Dialog should close now');
 
-          // Call onPolicyAccepted() when user accepts the policy
-          await _authController.onPolicyAccepted();
+          // Add try-catch around each controller method
+          try {
+            await _authController.onPolicyAccepted();
+            print('onPolicyAccepted completed');
+          } catch (e) {
+            print('Error in onPolicyAccepted: $e');
+          }
 
-          await _authController.onPersonalDetailsCompleted();
-          Get.offAllNamed(Routes.HOME);
+          try {
+            await _authController.onPersonalDetailsCompleted();
+            print('onPersonalDetailsCompleted completed');
+          } catch (e) {
+            print('Error in onPersonalDetailsCompleted: $e');
+          }
+
+          // Try different navigation approaches
+          print('Attempting navigation...');
+
+          // Option 1: Use named route
+          Get.offNamed('/home'); // This replaces current route
+
+          // OR Option 2: Use direct route (if above doesn't work)
+          // Get.offAllNamed('/home'); // This clears navigation stack
+
+          // OR Option 3: Use Get.to with route name from your routes file
+          // Get.toNamed(Routes.HOME); // If you have Routes class
+
+          print('Navigation command executed');
+
           Get.snackbar(
             'Success',
             'Welcome! Your profile has been completed.',
@@ -121,7 +150,7 @@ class _PolicyDialogState extends State<PolicyDialog> {
             duration: const Duration(seconds: 3),
           );
         } else {
-          // Handle policy acceptance failure
+          print('Policy acceptance failed');
           Get.snackbar(
             'Error',
             'Failed to accept policy. Please try again.',
@@ -132,6 +161,7 @@ class _PolicyDialogState extends State<PolicyDialog> {
         }
       }
     } catch (e) {
+      print('Error in _handlePolicyAcceptance: $e');
       safePrint('Error accepting policy: $e');
       Get.snackbar(
         'Error',

@@ -20,34 +20,49 @@ import 'homescreen.dart';
 import 'jointeamscreen.dart';
 import 'mainscreen.dart';
 
-class Sign extends StatelessWidget {
+class Sign extends StatefulWidget {
   const Sign({super.key});
 
-  // This widget is the root of your application.
+  @override
+  State<Sign> createState() => _SignState();
+}
+
+class _SignState extends State<Sign> {
+  AuthenticatorStep? _previousStep;
+  bool _hasHandledSignup = false;
+
   @override
   Widget build(BuildContext context) {
     return Authenticator(
         dialCodeOptions: const DialCodeOptions(defaultDialCode: DialCode.in1),
-        authenticatorBuilder: (BuildContext context, AuthenticatorState state){
-          switch(state.currentStep){
-            case AuthenticatorStep.signIn: return AuthScaffold(state: state,
+        authenticatorBuilder: (BuildContext context, AuthenticatorState state) {
+          // Handle auth state changes
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            _handleAuthStateChange(state);
+          });
+
+          switch (state.currentStep) {
+            case AuthenticatorStep.signIn:
+              return AuthScaffold(
+                state: state,
                 body: SignInForm(),
-              footer: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  const Text('Don\'t have an account?'),
-                  TextButton(
-                    onPressed: () => state.changeStep(
-                      AuthenticatorStep.signUp,
+                footer: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    const Text('Don\'t have an account?'),
+                    TextButton(
+                      onPressed: () => state.changeStep(
+                        AuthenticatorStep.signUp,
+                      ),
+                      child: const Text('Sign Up'),
                     ),
-                    child: const Text('Sign Up'),
-                  ),
-                ],
+                  ],
+                ),
+              );
 
-              ),
-
-            );
-            case AuthenticatorStep.signUp: return AuthScaffold(state: state,
+            case AuthenticatorStep.signUp:
+              return AuthScaffold(
+                state: state,
                 body: SignUpForm.custom(fields: [
                   SignUpFormField.name(required: true),
                   SignUpFormField.email(required: true),
@@ -55,59 +70,104 @@ class Sign extends StatelessWidget {
                   SignUpFormField.password(),
                   SignUpFormField.passwordConfirmation()
                 ]),
-              footer: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  const Text('Already have an account?'),
-                  TextButton(
-                    onPressed: () => state.changeStep(
-                      AuthenticatorStep.signIn,
+                footer: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    const Text('Already have an account?'),
+                    TextButton(
+                      onPressed: () => state.changeStep(
+                        AuthenticatorStep.signIn,
+                      ),
+                      child: const Text('Sign In'),
                     ),
-                    child: const Text('Sign In'),
-                  ),
-                ],
-              ),
+                  ],
+                ),
+              );
 
-            );
-            case AuthenticatorStep.confirmSignUp: return AuthScaffold(state: state,
-                body: ConfirmSignUpForm()
-            );
-            default : null;
+            case AuthenticatorStep.confirmSignUp:
+              return AuthScaffold(
+                state: state,
+                body: ConfirmSignUpForm(),
+              );
+
+            default:
+              return null;
           }
-          return null;
         },
         child: GetMaterialApp(
-          initialBinding: BindingsBuilder((){
-            Get.put(AuthController(),permanent: true);
+          initialBinding: BindingsBuilder(() {
+            Get.put(AuthController(), permanent: true);
           }),
           initialRoute: Routes.HOME,
           getPages: [
-            // GetPage(name: Routes.PERSONAL, page: ()=>PersonalDetailsDialog()),
-            GetPage(name: Routes.HOME, page:()=> const MainScreen(),
-            children: [
-              GetPage(name: Routes.ATTENDANCE, page: ()=>Attendancescreen()),
-              GetPage(name: Routes.HOME, page: ()=>HomeScreen()),
-              GetPage(name: Routes.RESOURCES, page: ()=>Resourcesscreen()),
-              GetPage(name: Routes.JOINTEAM, page: ()=>JoinTeamscreen()),
-              GetPage(name: Routes.TEAM, page: ()=>Teamscreen()),
-              GetPage(name: Routes.PROFILE, page: ()=>Profilescreen()),
-              GetPage(name: Routes.ABOUT, page: ()=>Aboutscreen()),
-              GetPage(name: Routes.SCHOOL, page: ()=>SchoolScreen()),
-              GetPage(name: Routes.ACHIEVEMENTS, page: ()=>Achievementsscreen()),
-              GetPage(name: Routes.SUGGESTION, page: ()=>Suggestionscreen()),
-              GetPage(name: Routes.HELP, page: ()=>HelpSupportscreen()),
-              GetPage(name: Routes.POLICY, page: ()=>Policyscreen())
-            ]
+            GetPage(
+              name: Routes.HOME,
+              page: () => const MainScreen(),
+              children: [
+                GetPage(name: Routes.ATTENDANCE, page: () => Attendancescreen()),
+                GetPage(name: Routes.HOME, page: () => HomeScreen()),
+                GetPage(name: Routes.RESOURCES, page: () => Resourcesscreen()),
+                GetPage(name: Routes.JOINTEAM, page: () => JoinTeamscreen()),
+                GetPage(name: Routes.TEAM, page: () => Teamscreen()),
+                GetPage(name: Routes.PROFILE, page: () => Profilescreen()),
+                GetPage(name: Routes.ABOUT, page: () => Aboutscreen()),
+                GetPage(name: Routes.SCHOOL, page: () => SchoolScreen()),
+                GetPage(name: Routes.ACHIEVEMENTS, page: () => Achievementsscreen()),
+                GetPage(name: Routes.SUGGESTION, page: () => Suggestionscreen()),
+                GetPage(name: Routes.HELP, page: () => HelpSupportscreen()),
+                GetPage(name: Routes.POLICY, page: () => Policyscreen())
+              ],
             ),
           ],
           theme: ThemeData(colorSchemeSeed: Colors.blue),
-      debugShowCheckedModeBanner: false,
-      builder: Authenticator.builder(),
-    ));
+          debugShowCheckedModeBanner: false,
+          builder: Authenticator.builder(),
+        ));
+  }
+
+  void _handleAuthStateChange(AuthenticatorState state) {
+    // Track previous step to detect transitions
+    final currentStep = state.currentStep;
+
+    // Get the AuthController if it exists
+    try {
+      final authController = Get.find<AuthController>();
+
+      // Detect if user just completed email verification (confirmSignUp -> authenticated)
+      if (_previousStep == AuthenticatorStep.confirmSignUp &&
+          currentStep != AuthenticatorStep.confirmSignUp &&
+          !_hasHandledSignup) {
+        _hasHandledSignup = true;
+        _handleSignupCompletion(authController);
+      }
+
+      // Reset the flag when user signs out or goes back to sign in
+      if (currentStep == AuthenticatorStep.signIn ||
+          currentStep == AuthenticatorStep.signUp) {
+        _hasHandledSignup = false;
+      }
+
+      _previousStep = currentStep;
+    } catch (e) {
+      // AuthController not found yet, ignore
+    }
+  }
+
+  void _handleSignupCompletion(AuthController authController) {
+    // Add a small delay to ensure the auth state is properly set
+    Future.delayed(const Duration(milliseconds: 800), () {
+      // Check if this is a new user (no cached user data)
+      if (authController.userController.userName.value.isEmpty) {
+        // This indicates a new signup, trigger the registration flow
+        print('New user detected after email verification - triggering signup completion');
+        authController.onSignupCompleted();
+      } else {
+        // If user data exists, it means this is an existing user
+        print('Existing user detected - skipping registration dialogs');
+      }
+    });
   }
 }
-
-
 
 class AuthScaffold extends StatelessWidget {
   const AuthScaffold({
@@ -122,21 +182,26 @@ class AuthScaffold extends StatelessWidget {
   final Widget? footer;
   static const String assetName = 'assets/images/Emblem_of_Andhra_Pradesh.png';
 
-
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       body: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16,vertical: 50),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 50),
         child: SingleChildScrollView(
           child: Column(
             children: [
               // App logo
-               Padding(
+              Padding(
                 padding: EdgeInsets.only(top: 32),
-                child: Center(child: Image.asset(assetName,height: 175,width: 175,)),
+                child: Center(
+                  child: Image.asset(
+                    assetName,
+                    height: 175,
+                    width: 175,
+                  ),
+                ),
               ),
-              SizedBox(height: 50,),
+              SizedBox(height: 50),
               Container(
                 constraints: const BoxConstraints(maxWidth: 600),
                 child: body,
@@ -149,4 +214,3 @@ class AuthScaffold extends StatelessWidget {
     );
   }
 }
-

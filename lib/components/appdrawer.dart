@@ -27,24 +27,59 @@ class AppDrawerWidget extends StatelessWidget {
                       mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Obx(() => CircleAvatar(
-                          backgroundColor: authController.userController.profileColor.value,
-                          radius: 45,
-                          child: Center(
-                            child: Text(
-                              authController.userController.userName.value[0]??"",
-                              style: const TextStyle(
-                                  color: Colors.white, fontSize: 60),
+                        Obx(() {
+                          // FIXED: Add loading state check and handle empty username gracefully
+                          if (authController.isLoading.value &&
+                              authController.userController.userName.value.isEmpty) {
+                            return const CircleAvatar(
+                              backgroundColor: Colors.grey,
+                              radius: 45,
+                              child: CircularProgressIndicator(
+                                color: Colors.white,
+                                strokeWidth: 2,
+                              ),
+                            );
+                          }
+
+                          // Get the first character of username, with fallback handling
+                          final userName = authController.userController.userName.value;
+                          final displayChar = userName.isNotEmpty ? userName[0].toUpperCase() : "?";
+                          final profileColor = authController.userController.profileColor.value;
+
+                          return CircleAvatar(
+                            backgroundColor: profileColor ?? Colors.deepPurpleAccent,
+                            radius: 45,
+                            child: Center(
+                              child: Text(
+                                displayChar,
+                                style: const TextStyle(
+                                    color: Colors.white, fontSize: 60),
+                              ),
                             ),
-                          ),
-                        )),
-                        Text(
-                          'Hello, ${authController.userController.userName.value}',
-                          overflow: TextOverflow.ellipsis,
-                          maxLines: 1,
-                          style: const TextStyle(
-                              color: Colors.white, fontSize: 30),
-                        ),
+                          );
+                        }),
+                        Obx(() {
+                          // FIXED: Add loading state check and better fallback handling
+                          if (authController.isLoading.value &&
+                              authController.userController.userName.value.isEmpty) {
+                            return const Text(
+                              'Loading...',
+                              style: TextStyle(
+                                  color: Colors.white70, fontSize: 24),
+                            );
+                          }
+
+                          final userName = authController.userController.userName.value;
+                          final displayName = userName.isNotEmpty ? userName : "Guest";
+
+                          return Text(
+                            'Hello, $displayName',
+                            overflow: TextOverflow.ellipsis,
+                            maxLines: 1,
+                            style: const TextStyle(
+                                color: Colors.white, fontSize: 30),
+                          );
+                        }),
                       ],
                     ),
                   ),
@@ -138,4 +173,5 @@ class AppdrawerTile extends StatelessWidget {
       // tileColor: Color(0xFFE6E6E6),
     );
   }
+
 }

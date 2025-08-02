@@ -1,35 +1,27 @@
 import 'dart:async';
 import 'dart:io';
-
 import 'package:amplify_flutter/amplify_flutter.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:get/get_rx/src/rx_types/rx_types.dart';
 import 'package:get/get_state_manager/src/simple/get_controllers.dart';
-
 class ConnectivityController extends GetxController {
   final RxBool isOnline = false.obs;
   final Connectivity _connectivity = Connectivity();
   late Stream<List<ConnectivityResult>> _connectivityStream;
   final Completer<void> _initialized = Completer<void>();
   bool get isOffline => !isOnline.value;
-
   Future<void> get onInitialized => _initialized.future;
-
   @override
   void onInit() {
     super.onInit();
     _initializeConnectivity();
   }
-
   Future<void> _initializeConnectivity() async {
-
      await _checkInitialConnectivity();
      _listenToConnectivityChanges();
      _initialized.complete();
-
   }
-
   Future<void> _checkInitialConnectivity() async {
     try {
       final result = await _connectivity.checkConnectivity();
@@ -38,7 +30,6 @@ class ConnectivityController extends GetxController {
       if (kDebugMode) {
         print('Error checking initial connectivity: $e');
       }
-      // Default to offline if we can't check
       isOnline.value = false;
     }
   }
@@ -65,7 +56,6 @@ class ConnectivityController extends GetxController {
       isOnline.value = hasInternet;
     }
   }
-
   Future<bool> _hasInternetAccess() async {
     try {
       final lookup = await InternetAddress.lookup('google.com');
@@ -77,7 +67,6 @@ class ConnectivityController extends GetxController {
       return false;
     }
   }
-
   @override
   void onClose() {
     // Clean up if needed

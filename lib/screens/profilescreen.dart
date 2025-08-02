@@ -169,6 +169,8 @@ class _ProfileState extends State<Profilescreen> {
           _isEditing = false;
         });
         _showSuccessSnackBar('Profile updated successfully!');
+        // Consider triggering a refresh for user data in UserController if needed
+        // authController.userController.refreshUserData();
       } else {
         _showErrorSnackBar('Failed to update profile');
       }
@@ -284,11 +286,15 @@ class _ProfileState extends State<Profilescreen> {
       child: Stack(
         children: [
           Obx(() => CircleAvatar(
+            // Use profileColor from UserController
             backgroundColor: authController.userController.profileColor.value,
             radius: 45,
             child: Center(
               child: Text(
-                authController.userController.userName.value[0]??"",
+                // Add a check for empty string before accessing index [0]
+                authController.userController.userName.value.isNotEmpty
+                    ? authController.userController.userName.value[0].toUpperCase()
+                    : (authController.isAuthenticated.value ? 'U' : ''), // 'U' if authenticated but no name, empty string otherwise
                 style: const TextStyle(
                     color: Colors.white, fontSize: 60),
               ),

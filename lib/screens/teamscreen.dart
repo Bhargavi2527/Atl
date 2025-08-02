@@ -230,18 +230,7 @@ class _TeamscreenState extends State<Teamscreen> {
                             ],
                           ),
                         ),
-
-                      const SizedBox(height: 20),
-
                       // Team members section
-                      Container(
-                        margin: EdgeInsets.symmetric(horizontal: 20),
-                        padding: EdgeInsets.all(16),
-                        decoration: BoxDecoration(
-                          color: Colors.grey[100],
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                      ),
                     ],
                 ],
               ),

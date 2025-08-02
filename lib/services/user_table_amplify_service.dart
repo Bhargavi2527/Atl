@@ -7,21 +7,55 @@ class UserTableAmplifyService {
   // Private method using ModelIdentifier for direct gets
   static Future<UserTable?> _getUserById(String userId) async {
     try {
+      safePrint('_getUserById called with ID: $userId');
+
+      // Check if Amplify is properly configured
+      if (!Amplify.isConfigured) {
+        safePrint('ERROR: Amplify is not configured');
+        throw Exception('Amplify is not configured');
+      }
+
+      // Check authentication session
+      final session = await Amplify.Auth.fetchAuthSession();
+      safePrint('Auth session isSignedIn: ${session.isSignedIn}');
+
+      if (!session.isSignedIn) {
+        safePrint('ERROR: User is not signed in');
+        throw Exception('User is not signed in');
+      }
+
       final modelId = UserTableModelIdentifier(id: userId);
+      safePrint('Creating ModelQueries.get request...');
+
       final request = ModelQueries.get<UserTable>(
         UserTable.classType,
         modelId,
         authorizationMode: APIAuthorizationType.userPools,
       );
+
+      safePrint('Executing GraphQL query...');
       final response = await Amplify.API.query(request: request).response;
+
+      safePrint('GraphQL response received');
+      safePrint('Has errors: ${response.hasErrors}');
+      safePrint('Response data: ${response.data?.name ?? 'null'}');
 
       if (response.hasErrors) {
         safePrint("Get user errors: ${response.errors}");
+        for (final error in response.errors) {
+          safePrint('Error details: ${error.message}');
+          safePrint('Error locations: ${error.locations}');
+          safePrint('Error path: ${error.path}');
+        }
         return null;
       }
-      return response.data;
+
+      final user = response.data;
+      safePrint('Final user result: ${user?.name ?? 'null'}');
+      return user;
     } catch (e) {
       safePrint('Get user exception: $e');
+      safePrint('Stack trace: ${StackTrace.current}');
       return null;
     }
   }
@@ -29,17 +63,33 @@ class UserTableAmplifyService {
   /// Check if user has accepted the policy (optimized version)
   static Future<bool?> isPolicyAccepted(String userId) async {
     try {
+      safePrint('isPolicyAccepted called for userId: $userId');
       final user = await _getUserById(userId);
-      return user?.isPolicy;
+      final policyStatus = user?.isPolicy;
+      safePrint('Policy status for user $userId: $policyStatus');
+      return policyStatus;
     } catch (e) {
       safePrint('Policy check exception: $e');
       return null;
     }
   }
 
-  /// Get user by ID (FIXED: Handle empty list properly)
+  /// Get user by ID (ENHANCED: Try direct get first, fallback to list)
   static Future<UserTable?> getUserById(String userId) async {
     try {
+      safePrint('getUserById called with ID: $userId');
+
+      // First try the direct get method
+      safePrint('Attempting direct get method...');
+      final directResult = await _getUserById(userId);
+      if (directResult != null) {
+        safePrint('Direct get successful: ${directResult.name}');
+        return directResult;
+      }
+
+      safePrint('Direct get returned null, trying list method...');
+
+      // Fallback to list method
       final queryPredicate = UserTable.ID.eq(userId);
       final request = ModelQueries.list<UserTable>(
         UserTable.classType,
@@ -47,25 +97,70 @@ class UserTableAmplifyService {
         where: queryPredicate,
         authorizationMode: APIAuthorizationType.userPools,
       );
+
+      safePrint('Executing list query...');
       final response = await Amplify.API.query(request: request).response;
+
+      safePrint('List query response received');
+      safePrint('Has errors: ${response.hasErrors}');
 
       if (response.hasErrors) {
         safePrint("List user errors: ${response.errors}");
+        for (final error in response.errors) {
+          safePrint('List error details: ${error.message}');
+        }
         return null;
       }
 
-      // FIXED: Check if items exist before accessing first
+      // Check if items exist before accessing first
       final items = response.data?.items;
+      safePrint('Items count: ${items?.length ?? 0}');
+
       if (items == null || items.isEmpty) {
         safePrint("No user found with ID: $userId");
         return null;
       }
 
-      return items.first;
+      final user = items.first;
+      safePrint('List method successful: ${user?.name ?? 'null'}');
+      return user;
     } catch (e) {
-      safePrint('List user exception: $e');
+      safePrint('getUserById exception: $e');
+      safePrint('Stack trace: ${StackTrace.current}');
       return null;
     }
+  }
+
+  /// Enhanced method with retry logic for hot restart scenarios
+  static Future<UserTable?> getUserByIdWithRetry(String userId, {int maxRetries = 3}) async {
+    int retryCount = 0;
+
+    while (retryCount < maxRetries) {
+      try {
+        safePrint('getUserByIdWithRetry attempt ${retryCount + 1} for userId: $userId');
+
+        final user = await getUserById(userId);
+        if (user != null) {
+          safePrint('Retry successful on attempt ${retryCount + 1}');
+          return user;
+        }
+
+        retryCount++;
+        if (retryCount < maxRetries) {
+          safePrint('Retry ${retryCount} failed, waiting before next attempt...');
+          await Future.delayed(Duration(milliseconds: 500 * retryCount));
+        }
+      } catch (e) {
+        safePrint('Retry attempt ${retryCount + 1} failed: $e');
+        retryCount++;
+        if (retryCount < maxRetries) {
+          await Future.delayed(Duration(milliseconds: 500 * retryCount));
+        }
+      }
+    }
+
+    safePrint('All retry attempts failed for userId: $userId');
+    return null;
   }
 
   /// Update user policy acceptance status (IMPROVED: Better error handling)
@@ -102,9 +197,11 @@ class UserTableAmplifyService {
     }
   }
 
-  /// Create a new user
+  /// Create a new user with enhanced logging
   static Future<UserTable?> createUser(UserTable user) async {
     try {
+      safePrint('Creating user: ${user.name} with ID: ${user.id}');
+
       final request = ModelMutations.create(
         user,
         authorizationMode: APIAuthorizationType.userPools,
@@ -113,8 +210,13 @@ class UserTableAmplifyService {
 
       if (response.hasErrors) {
         safePrint("Create user errors: ${response.errors}");
+        for (final error in response.errors) {
+          safePrint('Create error details: ${error.message}');
+        }
         return null;
       }
+
+      safePrint('User created successfully: ${response.data?.name}');
       return response.data;
     } catch (e) {
       safePrint('Create user exception: $e');
@@ -125,6 +227,8 @@ class UserTableAmplifyService {
   /// Update user information
   static Future<UserTable?> updateUser(UserTable user) async {
     try {
+      safePrint('Updating user: ${user.name} with ID: ${user.id}');
+
       final request = ModelMutations.update(
         user,
         authorizationMode: APIAuthorizationType.userPools,
@@ -167,6 +271,7 @@ class UserTableAmplifyService {
 
   /// Subscription for user updates
   static Stream<GraphQLResponse<UserTable>> userUpdatesSubscription(String userId) {
+    safePrint('Setting up user subscription for: $userId');
     final queryPredicate = UserTable.ID.eq(userId);
     return Amplify.API.subscribe<UserTable>(
       ModelSubscriptions.onUpdate(
@@ -177,10 +282,18 @@ class UserTableAmplifyService {
     );
   }
 
-  /// Check if user exists
+  /// Check if user exists with enhanced logging
   static Future<bool> userExists(String userId) async {
-    final user = await _getUserById(userId);
-    return user != null;
+    try {
+      safePrint('Checking if user exists: $userId');
+      final user = await _getUserById(userId);
+      final exists = user != null;
+      safePrint('User exists result: $exists');
+      return exists;
+    } catch (e) {
+      safePrint('User exists check exception: $e');
+      return false;
+    }
   }
 
   /// Get users by university
@@ -224,6 +337,28 @@ class UserTableAmplifyService {
     } catch (e) {
       safePrint('Policy query exception: $e');
       return [];
+    }
+  }
+
+  /// Debug method to check Amplify configuration
+  static Future<void> debugAmplifyStatus() async {
+    try {
+      safePrint('=== AMPLIFY DEBUG STATUS ===');
+      safePrint('Amplify configured: ${Amplify.isConfigured}');
+
+      if (Amplify.isConfigured) {
+        final session = await Amplify.Auth.fetchAuthSession();
+        safePrint('Auth session signed in: ${session.isSignedIn}');
+
+        if (session.isSignedIn) {
+          final attributes = await Amplify.Auth.fetchUserAttributes();
+          final userId = attributes.firstWhere((attr) => attr.userAttributeKey.key == 'sub').value;
+          safePrint('Current user ID: $userId');
+        }
+      }
+      safePrint('===========================');
+    } catch (e) {
+      safePrint('Debug status error: $e');
     }
   }
 }

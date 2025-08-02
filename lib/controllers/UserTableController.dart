@@ -63,11 +63,13 @@ class UserController extends GetxController {
 
   Future<void> _initializeController() async {
     try {
+      safePrint('UserController: Starting initialization...');
       _cacheManager = CacheManager();
       _connectivityController = Get.find<ConnectivityController>();
 
-      // Load cached data first
-      await _loadCachedUserData();
+      // IMPORTANT: Don't load cached data automatically here
+      // Only load it when explicitly requested
+      safePrint('UserController initialized - cache loading skipped for clean slate');
 
       isInitialized.value = true;
       _initCompleter?.complete();
@@ -76,6 +78,7 @@ class UserController extends GetxController {
     } catch (e) {
       userError.value = 'Failed to initialize user controller';
       safePrint('UserController initialization error: $e');
+      safePrint('Stack trace: ${StackTrace.current}');
       _initCompleter?.complete();
     }
   }
@@ -87,42 +90,59 @@ class UserController extends GetxController {
     }
   }
 
+  // UPDATED: Only load cached data when requested, not automatically
   Future<void> _loadCachedUserData() async {
     try {
       final cachedData = await _cacheManager.getUserData();
       if (cachedData != null) {
         _updateUserDataFromCache(cachedData);
         safePrint('Cached user data loaded successfully');
+      } else {
+        safePrint('No cached user data found');
       }
     } catch (e) {
-      if (kDebugMode) {
-        print('Error loading cached user data: $e');
-      }
+      safePrint('Error loading cached user data: $e');
     }
   }
 
   Future<void> loadFullUserData() async {
+    safePrint('loadFullUserData called for userId: ${userId.value}');
+
     if (userId.value.isEmpty) {
       safePrint('Cannot load user data: userId is empty');
+      userError.value = 'User ID is empty';
       return;
     }
 
+    safePrint('Checking connectivity status: ${_connectivityController.isOnline.value}');
+
     if (_connectivityController.isOnline.value) {
+      safePrint('Loading online user data...');
       await _loadOnlineUserData();
     } else {
+      safePrint('No connectivity - handling offline mode');
+      // Load cached data only when offline
+      await _loadCachedUserData();
       _handleOfflineMode();
     }
   }
 
   Future<void> _loadOnlineUserData() async {
     try {
+      safePrint('Starting to fetch user data for ID: ${userId.value}');
       userError.value = '';
 
-      // Fetch user from database
-      final user = await UserTableAmplifyService.getUserById(userId.value);
-      safePrint("User data fetched: ${user?.name}");
+      // Debug Amplify status first
+      await debugAmplifyStatus();
+
+      // Use the retry method for better reliability after hot restart
+      safePrint('Attempting to fetch user with retry logic...');
+      final user = await _getUserByIdWithRetry(userId.value);
+
+      safePrint("User data fetched with retry: ${user != null ? user.name : 'null'}");
 
       if (user != null) {
+        safePrint('User found in database, updating user data...');
         await _updateUserData(user);
         await _setupUserSubscription();
         isUserDataLoaded.value = true;
@@ -132,21 +152,111 @@ class UserController extends GetxController {
         isPolicyAccepted.value = policyAccepted;
 
         if (!policyAccepted) {
-          // User exists but hasn't accepted policy - show policy dialog
-          _showPolicyDialog();
           safePrint('User exists but policy not accepted - showing policy dialog');
+          _showPolicyDialog();
         } else {
           safePrint('User exists and policy is accepted');
         }
       } else {
+        safePrint('User not found in database after all retry attempts - showing personal details dialog');
         // User not found in database, show dialog to collect details
         _showPersonalDetailsDialog();
       }
     } catch (e) {
-      userError.value = 'Failed to load user data';
+      userError.value = 'Failed to load user data: ${e.toString()}';
       safePrint('Error loading online user data: $e');
+      safePrint('Stack trace: ${StackTrace.current}');
+
+      // Try to debug what went wrong
+      await debugAmplifyStatus();
+
+      // Load cached data as fallback
+      await _loadCachedUserData();
       _handleOfflineMode();
     }
+  }
+
+  /// Enhanced method with retry logic for hot restart scenarios
+  Future<UserTable?> _getUserByIdWithRetry(String userId, {int maxRetries = 3}) async {
+    int retryCount = 0;
+
+    while (retryCount < maxRetries) {
+      try {
+        safePrint('getUserByIdWithRetry attempt ${retryCount + 1} for userId: $userId');
+
+        final user = await UserTableAmplifyService.getUserById(userId);
+        if (user != null) {
+          safePrint('Retry successful on attempt ${retryCount + 1}');
+          return user;
+        }
+
+        retryCount++;
+        if (retryCount < maxRetries) {
+          safePrint('Retry ${retryCount} failed, waiting before next attempt...');
+          await Future.delayed(Duration(milliseconds: 500 * retryCount));
+        }
+      } catch (e) {
+        safePrint('Retry attempt ${retryCount + 1} failed: $e');
+        retryCount++;
+        if (retryCount < maxRetries) {
+          await Future.delayed(Duration(milliseconds: 500 * retryCount));
+        }
+      }
+    }
+
+    safePrint('All retry attempts failed for userId: $userId');
+    return null;
+  }
+
+  /// Debug method to check Amplify configuration
+  Future<void> debugAmplifyStatus() async {
+    try {
+      safePrint('=== AMPLIFY DEBUG STATUS ===');
+      safePrint('Amplify configured: ${Amplify.isConfigured}');
+
+      if (Amplify.isConfigured) {
+        final session = await Amplify.Auth.fetchAuthSession();
+        safePrint('Auth session signed in: ${session.isSignedIn}');
+
+        if (session.isSignedIn) {
+          try {
+            final attributes = await Amplify.Auth.fetchUserAttributes();
+            final userId = attributes.firstWhere((attr) => attr.userAttributeKey.key == 'sub').value;
+            safePrint('Current user ID: $userId');
+          } catch (e) {
+            safePrint('Error fetching user attributes: $e');
+          }
+        }
+      }
+      safePrint('===========================');
+    } catch (e) {
+      safePrint('Debug status error: $e');
+    }
+  }
+
+  /// Debug method for UserController state
+  Future<void> debugUserControllerState() async {
+    safePrint('=== USER CONTROLLER DEBUG STATE ===');
+    safePrint('userId: ${userId.value}');
+    safePrint('userName: ${userName.value}');
+    safePrint('email: ${email.value}');
+    safePrint('isUserDataLoaded: ${isUserDataLoaded.value}');
+    safePrint('isPolicyAccepted: ${isPolicyAccepted.value}');
+    safePrint('isInitialized: ${isInitialized.value}');
+    safePrint('userError: ${userError.value}');
+    safePrint('shouldShowDialog: ${shouldShowDialog.value}');
+    safePrint('isOfflineMode: ${isOfflineMode.value}');
+
+    try {
+      if (_connectivityController != null) {
+        safePrint('connectivity isOnline: ${_connectivityController.isOnline.value}');
+      }
+    } catch (e) {
+      safePrint('Error getting connectivity status: $e');
+    }
+
+    safePrint('currentUser is null: ${currentUser.value == null}');
+    safePrint('==================================');
   }
 
   void _showPersonalDetailsDialog() {
@@ -169,7 +279,7 @@ class UserController extends GetxController {
         showDialog(
             context: Get.context!,
             barrierDismissible: false,
-            builder: (context) => AlertDialog(content:  PolicyDialog()));
+            builder: (context) => AlertDialog(content: PolicyDialog()));
       }
     });
   }
@@ -219,12 +329,17 @@ class UserController extends GetxController {
 
   void _handleOfflineMode() {
     isOfflineMode.value = true;
+    safePrint('Running in offline mode with cached data');
+
     if (userName.value.isEmpty) {
-      safePrint('Running in offline mode with cached data');
+      safePrint('No cached user name available');
+    } else {
+      safePrint('Using cached user data: ${userName.value}');
     }
   }
 
   void _updateUserDataFromCache(Map<String, dynamic> cachedData) {
+    safePrint('Updating user data from cache...');
     userName.value = cachedData['userName'] ?? '';
     email.value = cachedData['email'] ?? '';
     phoneNumber.value = cachedData['phoneNumber'] ?? '';
@@ -238,12 +353,15 @@ class UserController extends GetxController {
     college.value = cachedData['college'] ?? '';
     rollNumber.value = cachedData['rollNumber'] ?? '';
 
+    safePrint('Cache data loaded - User: ${userName.value}, ID: ${userId.value}');
+
     if (userName.value.isNotEmpty) {
       _updateProfileColor();
     }
   }
 
   Future<void> _updateUserData(UserTable user) async {
+    safePrint('Updating user data with: ${user.name}');
     currentUser.value = user;
     userName.value = user.name ?? '';
     email.value = user.email ?? '';
@@ -260,6 +378,7 @@ class UserController extends GetxController {
 
     await _updateProfileColor();
     await _cacheUserData();
+    safePrint('User data updated and cached successfully');
   }
 
   Future<void> _updateProfileColor() async {
@@ -268,9 +387,7 @@ class UserController extends GetxController {
         profileColor.value = await getColorFromStringAsync(userName.value);
       }
     } catch (e) {
-      if (kDebugMode) {
-        print('Error updating profile color: $e');
-      }
+      safePrint('Error updating profile color: $e');
     }
   }
 
@@ -290,10 +407,9 @@ class UserController extends GetxController {
         'rollNumber': rollNumber.value,
       };
       await _cacheManager.saveUserData(userData);
+      safePrint('User data cached successfully');
     } catch (e) {
-      if (kDebugMode) {
-        print('Error caching user data: $e');
-      }
+      safePrint('Error caching user data: $e');
     }
   }
 
@@ -366,6 +482,7 @@ class UserController extends GetxController {
     }
 
     try {
+      safePrint('Accepting policy for user: ${userId.value}');
       // Optimistic UI update
       isPolicyAccepted.value = true;
 
@@ -385,6 +502,7 @@ class UserController extends GetxController {
         await _cacheUserData();
       }
 
+      safePrint('Policy accepted successfully');
       return true;
     } catch (e) {
       // Revert on error
@@ -402,6 +520,7 @@ class UserController extends GetxController {
     }
 
     try {
+      safePrint('Checking policy status for user: ${userId.value}');
       final policyStatus = await UserTableAmplifyService.isPolicyAccepted(userId.value);
       if (policyStatus == null) {
         userError.value = 'Failed to verify policy status';
@@ -416,6 +535,7 @@ class UserController extends GetxController {
         await _cacheUserData();
       }
 
+      safePrint('Policy status checked: $policyStatus');
       return policyStatus;
     } catch (e) {
       userError.value = 'Policy check error: ${e.toString()}';
@@ -428,9 +548,13 @@ class UserController extends GetxController {
     if (userId.value.isEmpty) return;
 
     try {
+      safePrint('Refreshing user data for: ${userId.value}');
       final user = await UserTableAmplifyService.getUserById(userId.value);
       if (user != null) {
         await _updateUserData(user);
+        safePrint('User data refreshed successfully');
+      } else {
+        safePrint('No user data found during refresh');
       }
     } catch (e) {
       userError.value = 'Failed to refresh user data';
@@ -438,22 +562,58 @@ class UserController extends GetxController {
     }
   }
 
+  // FIXED: Enhanced setUserBasicInfo with better user switching and hot restart logic
   Future<void> setUserBasicInfo({
     required String name,
     required String emailAddress,
     required String phone,
     required String id,
   }) async {
-    userName.value = name;
-    email.value = emailAddress;
-    phoneNumber.value = phone;
-    userId.value = id;
+    try {
+      safePrint('Setting user basic info for ID: $id');
 
-    await _updateProfileColor();
-    await _cacheUserData();
+      // Check if this is a different user than currently loaded
+      final isDifferentUser = userId.value.isNotEmpty && userId.value != id;
+      if (isDifferentUser) {
+        safePrint('Different user detected. Previous: ${userId.value}, New: $id');
+        safePrint('Clearing previous user data before setting new user...');
+        // Clear previous user data first
+        await clearUserData();
+      } else if (userId.value == id && userName.value.isNotEmpty) {
+        // FIXED: Same user already loaded, don't reload unless data is incomplete
+        safePrint('Same user already loaded - checking data completeness');
+        if (userName.value == name && email.value == emailAddress) {
+          safePrint('User data is already complete and up-to-date - skipping reload');
+          return; // Exit early to prevent unnecessary reloading
+        }
+      }
 
-    // Now load full user data from the server
-    await loadFullUserData();
+      userName.value = name;
+      email.value = emailAddress;
+      phoneNumber.value = phone;
+      userId.value = id;
+
+      await _updateProfileColor();
+      await _cacheUserData();
+
+      // Add explicit check for connectivity and user ID
+      if (userId.value.isNotEmpty) {
+        safePrint('Loading full user data for user: $id');
+        await loadFullUserData();
+
+        // Debug the state after loading
+        await debugUserControllerState();
+      } else {
+        safePrint('Cannot load user data: userId is empty');
+        userError.value = 'User ID is empty';
+      }
+    } catch (e) {
+      safePrint('Error in setUserBasicInfo: $e');
+      userError.value = 'Failed to set user basic info: ${e.toString()}';
+
+      // Debug state on error
+      await debugUserControllerState();
+    }
   }
 
   // Method to save user details (moved from AuthController)
@@ -517,11 +677,14 @@ class UserController extends GetxController {
   Future<bool> hasCompletedPersonalDetails() async {
     try {
       // Check if user has completed personal details
-      return university.value.isNotEmpty &&
+      final isComplete = university.value.isNotEmpty &&
           district.value.isNotEmpty &&
           mandal.value.isNotEmpty &&
           college.value.isNotEmpty &&
           rollNumber.value.isNotEmpty;
+
+      safePrint('Personal details completion check: $isComplete');
+      return isComplete;
     } catch (e) {
       safePrint('Error checking personal details completion: $e');
       return false;
@@ -532,38 +695,168 @@ class UserController extends GetxController {
     if (userId.value.isEmpty) return false;
 
     try {
+      safePrint('Checking if user is registered: ${userId.value}');
       final user = await UserTableAmplifyService.getUserById(userId.value);
-      return user != null;
+      final isRegistered = user != null;
+      safePrint('User registration status: $isRegistered');
+      return isRegistered;
     } catch (e) {
       safePrint('Error checking user registration: $e');
       return false;
     }
   }
 
-  /// Clear all user data and reset state
-  Future<void> clearUserData() async {
-    await _userSubscription?.cancel();
-    await _cacheManager.clearUserData();
+  /// FIXED: Enhanced refresh method for hot restart scenarios - preserve valid data
+  Future<void> refreshAfterHotRestart() async {
+    try {
+      safePrint('Refreshing UserController after hot restart...');
 
-    // Reset all observable values
-    currentUser.value = null;
-    userName.value = '';
-    email.value = '';
-    phoneNumber.value = '';
-    userId.value = '';
-    profileColor.value = const Color(0xFF000000);
-    isPolicyAccepted.value = false;
-    isUserDataLoaded.value = false;
-    isOfflineMode.value = false;
-    shouldShowDialog.value = false;
-    userError.value = '';
+      // Clear any error states
+      userError.value = '';
 
-    // Reset additional user details
-    university.value = '';
-    district.value = '';
-    mandal.value = '';
-    college.value = '';
-    rollNumber.value = '';
+      // Debug current state
+      await debugUserControllerState();
+
+      // FIXED: Only reload data if we don't have valid user data or if it's incomplete
+      if (userId.value.isNotEmpty) {
+        if (userName.value.isEmpty || !isUserDataLoaded.value) {
+          safePrint('Incomplete user data detected after hot restart - reloading');
+          await loadFullUserData();
+        } else {
+          safePrint('Valid user data exists after hot restart - skipping reload');
+          safePrint('Current user: ${userName.value} (${userId.value})');
+        }
+      } else {
+        safePrint('No userId found after hot restart');
+      }
+
+      safePrint('Hot restart refresh completed');
+    } catch (e) {
+      userError.value = 'Hot restart refresh failed: ${e.toString()}';
+      safePrint('Error during hot restart refresh: $e');
+    }
+  }
+
+  /// ENHANCED: Clear all user data and reset state with immediate UI update - with selective clearing option
+  Future<void> clearUserData({bool preserveBasicInfo = false}) async {
+    safePrint('Clearing user data (preserveBasicInfo: $preserveBasicInfo)...');
+
+    try {
+      // Cancel any active subscriptions FIRST
+      if (_userSubscription != null) {
+        await _userSubscription!.cancel();
+        _userSubscription = null;
+        safePrint('User subscription cancelled');
+      }
+
+      if (!preserveBasicInfo) {
+        // Clear cache data
+        await _cacheManager.clearUserData();
+        safePrint('Cache cleared');
+
+        // Reset basic user info
+        currentUser.value = null;
+        userName.value = '';
+        email.value = '';
+        phoneNumber.value = '';
+        userId.value = '';
+        profileColor.value = const Color(0xFF000000);
+      }
+
+      // Always reset these regardless of preserveBasicInfo
+      isPolicyAccepted.value = false;
+      isUserDataLoaded.value = false;
+      isOfflineMode.value = false;
+      shouldShowDialog.value = false;
+      userError.value = '';
+
+      // Reset additional user details
+      university.value = '';
+      district.value = '';
+      mandal.value = '';
+      college.value = '';
+      rollNumber.value = '';
+
+      // CRITICAL: Force immediate UI update
+      update();
+
+      // Additional safety: Trigger reactive updates for basic info (only if not preserving)
+      if (!preserveBasicInfo) {
+        currentUser.refresh();
+        userName.refresh();
+        email.refresh();
+        phoneNumber.refresh();
+        userId.refresh();
+        profileColor.refresh();
+      }
+
+      // Always refresh these
+      isPolicyAccepted.refresh();
+      isUserDataLoaded.refresh();
+
+      safePrint('All user data cleared successfully (preserveBasicInfo: $preserveBasicInfo)');
+
+      // Debug state after clearing
+      await Future.delayed(const Duration(milliseconds: 50));
+      safePrint('Post-clear verification: userId=${userId.value}, userName=${userName.value}');
+
+    } catch (e) {
+      safePrint('Error clearing user data: $e');
+
+      // Emergency reset - ensure values are cleared even if cache fails
+      if (!preserveBasicInfo) {
+        currentUser.value = null;
+        userName.value = '';
+        email.value = '';
+        phoneNumber.value = '';
+        userId.value = '';
+        profileColor.value = const Color(0xFF000000);
+      }
+
+      isPolicyAccepted.value = false;
+      isUserDataLoaded.value = false;
+      isOfflineMode.value = false;
+      shouldShowDialog.value = false;
+      userError.value = '';
+      university.value = '';
+      district.value = '';
+      mandal.value = '';
+      college.value = '';
+      rollNumber.value = '';
+
+      // Force UI update even on error
+      update();
+
+      // Trigger reactive updates
+      if (!preserveBasicInfo) {
+        currentUser.refresh();
+        userName.refresh();
+        email.refresh();
+        phoneNumber.refresh();
+        userId.refresh();
+      }
+
+      safePrint('Emergency user data reset completed');
+    }
+  }
+
+  /// NEW: Add method to verify data is actually cleared
+  void verifyDataCleared() {
+    safePrint('=== DATA CLEAR VERIFICATION ===');
+    safePrint('userId: "${userId.value}" (should be empty)');
+    safePrint('userName: "${userName.value}" (should be empty)');
+    safePrint('email: "${email.value}" (should be empty)');
+    safePrint('currentUser: ${currentUser.value} (should be null)');
+    safePrint('==============================');
+  }
+
+  static Future<UserTable?> getUserById(String userId) async {
+    try {
+      return await UserTableAmplifyService.getUserById(userId);
+    } catch (e) {
+      safePrint('Error getting user by ID: $e');
+      return null;
+    }
   }
 
   // Getters for convenience

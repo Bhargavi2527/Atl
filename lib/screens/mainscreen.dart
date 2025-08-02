@@ -12,7 +12,6 @@ import 'package:get/get.dart';
 import '../components/Bottomnavbar.dart';
 import '../components/appdrawer.dart';
 
-
 class MainScreen extends StatefulWidget {
   const MainScreen({super.key});
 
@@ -27,15 +26,13 @@ class MainScreenState extends State<MainScreen> {
 
   @override
   void initState() {
-    // TODO: implement initState
     super.initState();
-    _authController = Get.put(AuthController());
+    _authController = Get.find<AuthController>();
   }
 
   @override
   void dispose() {
-    // TODO: implement dispose
-    _authController.dispose();
+    // Let GetX handle controller lifecycle - don't manually dispose
     super.dispose();
   }
 
@@ -65,7 +62,6 @@ class MainScreenState extends State<MainScreen> {
         backgroundColor: Color(0xffEEF1F5),
         appBar: AppBar(
           backgroundColor: Colors.blue,
-          // shape: RoundedRectangleBorder(borderRadius: BorderRadius.all(Radius.circular(36))),
           title: const Text(
             'ATL Mentorship',
             style: TextStyle(color: Colors.white),

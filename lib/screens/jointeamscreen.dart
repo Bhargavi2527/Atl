@@ -1,5 +1,6 @@
 import 'package:amplify_flutter/amplify_flutter.dart';
 import 'package:atl_membership/controllers/UserTableController.dart';
+import 'package:atl_membership/screens/homescreen.dart';
 import 'package:atl_membership/utils/routes.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
@@ -28,6 +29,10 @@ class _JoinTeamscreenState extends State<JoinTeamscreen> {
   String? _userTeamCode;
   TeamTable? _currentTeam; // Store current team info
 
+  // Add these new variables for storing user names
+  Map<String, String> _memberNames = {}; // Map userId to actual name
+  bool _isLoadingMemberNames = false;
+
   @override
   void initState() {
     super.initState();
@@ -40,6 +45,46 @@ class _JoinTeamscreenState extends State<JoinTeamscreen> {
   void dispose() {
     _searchController.dispose();
     super.dispose();
+  }
+
+  // Add this method to fetch user names
+  Future<void> _loadMemberNames(List<String> memberIds) async {
+    if (memberIds.isEmpty) return;
+
+    setState(() {
+      _isLoadingMemberNames = true;
+    });
+
+    try {
+      Map<String, String> names = {};
+
+      for (String memberId in memberIds) {
+        try {
+          // You'll need to replace this with your actual user service method
+          // This assumes you have a method to get user details by ID
+          final user = await UserController.getUserById(memberId);
+          if (user != null) {
+            // Assuming your user model has a 'name' or 'fullName' field
+            names[memberId] = user.name ?? memberId;
+          } else {
+            names[memberId] = memberId; // Fallback to ID if user not found
+          }
+        } catch (e) {
+          safePrint("Error fetching user $memberId: $e");
+          names[memberId] = memberId; // Fallback to ID on error
+        }
+      }
+
+      setState(() {
+        _memberNames = names;
+      });
+    } catch (e) {
+      safePrint("Error loading member names: $e");
+    } finally {
+      setState(() {
+        _isLoadingMemberNames = false;
+      });
+    }
   }
 
   // Check if user already has a team
@@ -58,6 +103,11 @@ class _JoinTeamscreenState extends State<JoinTeamscreen> {
           _userTeamCode = existingTeam.team_code;
           _currentTeam = existingTeam;
         });
+
+        // Load member names for the current team
+        if (existingTeam.team_members != null && existingTeam.team_members!.isNotEmpty) {
+          await _loadMemberNames(existingTeam.team_members!);
+        }
       } else {
         setState(() {
           _userHasTeam = false;
@@ -259,6 +309,7 @@ class _JoinTeamscreenState extends State<JoinTeamscreen> {
     }
   }
 
+  // FIXED: Leave Dialog Function
   void _showLeaveDialog(BuildContext context) {
     showDialog(
       context: context,
@@ -300,8 +351,8 @@ class _JoinTeamscreenState extends State<JoinTeamscreen> {
             ),
             TextButton(
               onPressed: () {
-                Navigator.of(context).pop();
-                _leaveTeam();
+                Navigator.of(context).pop(); // Close confirmation dialog
+                _leaveTeam(); // Execute leave team logic
               },
               child: const Text(
                 "Leave",
@@ -314,6 +365,7 @@ class _JoinTeamscreenState extends State<JoinTeamscreen> {
     );
   }
 
+  // FIXED: Leave Team Function
   void _leaveTeam() async {
     if (_currentTeam == null) return;
 
@@ -338,21 +390,36 @@ class _JoinTeamscreenState extends State<JoinTeamscreen> {
           _userController.userId.value
       );
 
+      Navigator.of(context).pop(); // Close loading dialog
+
       if (success) {
-        // Update user's team status
+        // Update local state to show "no team" UI
         setState(() {
           _userHasTeam = false;
           _userTeamCode = null;
           _currentTeam = null;
+          _memberNames.clear();
+          _foundTeam = null; // Clear any found team
+          _errorMessage = null; // Clear any error messages
         });
+
+        // Clear the search field
+        _searchController.clear();
 
         Get.snackbar(
           "Success",
-          "Successfully left the team",
+          "Successfully left the team. You can now create or join a new team.",
           snackPosition: SnackPosition.TOP,
           backgroundColor: Colors.green,
           colorText: Colors.white,
+          duration: Duration(seconds: 3),
         );
+
+        // Option 1: Navigate to home (uncomment if you want to go to home)
+        // Get.offAllNamed(Routes.HOME);
+
+        // Option 2: Stay on same screen (current implementation)
+        // UI will automatically update to show create/join options
       } else {
         Get.snackbar(
           "Error",
@@ -363,6 +430,7 @@ class _JoinTeamscreenState extends State<JoinTeamscreen> {
         );
       }
     } catch (e) {
+      Navigator.of(context).pop(); // Close loading dialog
       Get.snackbar(
         "Error",
         "An error occurred while leaving the team.",
@@ -370,12 +438,6 @@ class _JoinTeamscreenState extends State<JoinTeamscreen> {
         backgroundColor: Colors.red,
         colorText: Colors.white,
       );
-      safePrint("Error leaving team: $e");
-    } finally {
-      // Always close the loading dialog
-      if (Navigator.canPop(context)) {
-        Navigator.of(context).pop();
-      }
     }
   }
 
@@ -446,7 +508,7 @@ class _JoinTeamscreenState extends State<JoinTeamscreen> {
             icon: Icon(Icons.arrow_back, color: Colors.black, size: 40),
           ),
         ),
-        resizeToAvoidBottomInset: false,
+        resizeToAvoidBottomInset: true,
         backgroundColor: Colors.white,
         body: _isCheckingTeamStatus
             ? Center(
@@ -460,273 +522,349 @@ class _JoinTeamscreenState extends State<JoinTeamscreen> {
           ),
         )
             : SingleChildScrollView(
-          child: SizedBox(
-            height: Get.height,
-            width: Get.width,
-            child: Column(
-              spacing: 15,
-              mainAxisAlignment: MainAxisAlignment.start,
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                Image(
-                  image: AssetImage('assets/images/Emblem_of_Andhra_Pradesh.png'),
-                  height: 200,
-                  width: 200,
-                ),
+          padding: EdgeInsets.only(bottom: 20),
+          child: Column(
+            spacing: 15,
+            mainAxisAlignment: MainAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              SizedBox(height: 20),
 
-                // Show current team status if user has a team
-                if (_userHasTeam)
-                  Container(
-                    margin: EdgeInsets.symmetric(horizontal: Get.width / 8),
-                    padding: EdgeInsets.all(16),
-                    decoration: BoxDecoration(
-                      color: Colors.blue.shade50,
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: Colors.blue.shade300),
-                    ),
-                    child: Column(
-                      children: [
-                        Icon(Icons.group, color: Colors.blue, size: 32),
-                        SizedBox(height: 8),
-                        Text(
-                          "You're already in a team!",
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.bold,
-                            color: Colors.blue.shade700,
-                          ),
-                        ),
-                        SizedBox(height: 4),
-                        Text(
-                          "Team Code: $_userTeamCode",
-                          style: TextStyle(color: Colors.blue.shade600),
-                        ),
-                        SizedBox(height: 12),
-                        // Leave Team Button
-                        OutlinedButton(
-                          style: OutlinedButton.styleFrom(
-                            backgroundColor: Colors.red.shade400,
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 30, vertical: 12),
-                            side: BorderSide.none,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                          ),
-                          onPressed: () => _showLeaveDialog(context),
-                          child: const Text(
-                            'Leave Team',
-                            style: TextStyle(color: Colors.white, fontSize: 16),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
+              Image(
+                image: AssetImage('assets/images/Emblem_of_Andhra_Pradesh.png'),
+                height: 150,
+                width: 150,
+              ),
 
-                // Create Team Section
-                Text(
-                  'Create team',
-                  style: TextStyle(
-                      color: _userHasTeam ? Colors.grey : Colors.black,
-                      fontSize: 32
+              // Show current team status if user has a team
+              if (_userHasTeam)
+                Container(
+                  margin: EdgeInsets.symmetric(horizontal: Get.width / 8),
+                  padding: EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: Colors.blue.shade50,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: Colors.blue.shade300),
                   ),
-                ),
-                OutlinedButton(
-                  onPressed: (_isLoading || _userHasTeam) ? null : _createTeam,
-                  style: OutlinedButton.styleFrom(
-                    backgroundColor: _userHasTeam ? Colors.grey : Colors.blue,
-                    padding: EdgeInsets.symmetric(horizontal: 30, vertical: 15),
-                  ),
-                  child: _isLoading
-                      ? SizedBox(
-                    height: 20,
-                    width: 20,
-                    child: CircularProgressIndicator(
-                      color: Colors.white,
-                      strokeWidth: 2,
-                    ),
-                  )
-                      : Text(
-                    _userHasTeam ? 'Already in team' : 'Create new team',
-                    style: TextStyle(color: Colors.white),
-                  ),
-                ),
-
-                // Divider
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Container(
-                      margin: EdgeInsets.symmetric(horizontal: 10),
-                      width: Get.width / 3,
-                      height: 1,
-                      color: Colors.black,
-                    ),
-                    Text('or'),
-                    Container(
-                      margin: EdgeInsets.symmetric(horizontal: 10),
-                      width: Get.width / 3,
-                      height: 1,
-                      color: Colors.black,
-                    ),
-                  ],
-                ),
-
-                // Find Team Section
-                Text(
-                  'Find a team',
-                  style: TextStyle(
-                      color: _userHasTeam ? Colors.grey : Colors.black,
-                      fontSize: 32
-                  ),
-                ),
-
-                // Search Field
-                Padding(
-                  padding: EdgeInsets.symmetric(horizontal: Get.width / 8),
-                  child: TextField(
-                    controller: _searchController,
-                    enabled: !_userHasTeam,
-                    decoration: InputDecoration(
-                      hintText: _userHasTeam
-                          ? "You're already in a team"
-                          : "Enter team code (e.g., ABC123456)",
-                      border: OutlineInputBorder(
-                        borderSide: BorderSide(
-                            color: _userHasTeam ? Colors.grey : Colors.blue,
-                            width: 2
+                  child: Column(
+                    children: [
+                      Icon(Icons.group, color: Colors.blue, size: 32),
+                      SizedBox(height: 8),
+                      Text(
+                        "You're already in a team!",
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold,
+                          color: Colors.blue.shade700,
                         ),
                       ),
-                      focusedBorder: OutlineInputBorder(
-                        borderSide: BorderSide(
-                            color: _userHasTeam ? Colors.grey : Colors.blue,
-                            width: 2
-                        ),
+                      SizedBox(height: 4),
+                      Text(
+                        "Team Code: $_userTeamCode",
+                        style: TextStyle(color: Colors.blue.shade600),
                       ),
-                      suffixIcon: _isSearching
-                          ? Padding(
-                        padding: EdgeInsets.all(12),
-                        child: SizedBox(
-                          height: 20,
-                          width: 20,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                          ),
-                        ),
-                      )
-                          : null,
-                    ),
-                    onSubmitted: _userHasTeam ? null : (_) => _searchTeam(),
-                  ),
-                ),
-
-                // Search Button
-                OutlinedButton(
-                  onPressed: (_isSearching || _userHasTeam) ? null : _searchTeam,
-                  style: OutlinedButton.styleFrom(
-                    backgroundColor: _userHasTeam ? Colors.grey : Colors.blue,
-                    padding: EdgeInsets.symmetric(horizontal: 30, vertical: 15),
-                  ),
-                  child: Text(
-                    _userHasTeam ? 'Already in team' : 'Search',
-                    style: TextStyle(color: Colors.white),
-                  ),
-                ),
-
-                // Error Message
-                if (_errorMessage != null)
-                  Container(
-                    margin: EdgeInsets.symmetric(horizontal: Get.width / 8),
-                    padding: EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: Colors.red.shade100,
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: Colors.red.shade300),
-                    ),
-                    child: Row(
-                      children: [
-                        Icon(Icons.error_outline, color: Colors.red, size: 20),
-                        SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            _errorMessage!,
-                            style: TextStyle(color: Colors.red.shade700),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-
-                // Found Team Display
-                if (_foundTeam != null && !_userHasTeam)
-                  Container(
-                    margin: EdgeInsets.symmetric(horizontal: Get.width / 8),
-                    padding: EdgeInsets.all(16),
-                    decoration: BoxDecoration(
-                      color: Colors.green.shade50,
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: Colors.green.shade300),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Icon(Icons.group, color: Colors.green, size: 24),
-                            SizedBox(width: 8),
-                            Text(
-                              "Team Found!",
-                              style: TextStyle(
-                                fontSize: 18,
-                                fontWeight: FontWeight.bold,
-                                color: Colors.green.shade700,
-                              ),
+                      SizedBox(height: 12),
+                      Column(
+                        children: [
+                          const Text(
+                            'Team Members',
+                            style: TextStyle(
+                              fontSize: 20,
+                              fontWeight: FontWeight.bold,
                             ),
-                          ],
-                        ),
-                        SizedBox(height: 8),
-                        Text("Code: ${_foundTeam!.team_code}"),
-                        Text("Members: ${_foundTeam!.team_members?.length ?? 0}"),
-                        SizedBox(height: 12),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                          children: [
-                            OutlinedButton(
-                              onPressed: _showTeamInfo,
-                              style: OutlinedButton.styleFrom(
-                                side: BorderSide(color: Colors.blue),
-                              ),
+                          ),
+                          const SizedBox(height: 8),
+
+                          if (_currentTeam?.team_members?.isEmpty ?? true)
+                            const Padding(
+                              padding: EdgeInsets.symmetric(vertical: 15),
                               child: Text(
-                                "View Details",
-                                style: TextStyle(color: Colors.blue),
+                                'No team members found.',
+                                style: TextStyle(fontSize: 16, color: Colors.grey),
                               ),
-                            ),
-                            ElevatedButton(
-                              onPressed: _isLoading ? null : _joinTeam,
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: Colors.green,
+                            )
+                          else if (_isLoadingMemberNames)
+                            const Padding(
+                              padding: EdgeInsets.symmetric(vertical: 15),
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  SizedBox(
+                                    width: 20,
+                                    height: 20,
+                                    child: CircularProgressIndicator(strokeWidth: 2),
+                                  ),
+                                  SizedBox(width: 8),
+                                  Text('Loading member names...'),
+                                ],
                               ),
-                              child: _isLoading
-                                  ? SizedBox(
-                                height: 20,
-                                width: 20,
-                                child: CircularProgressIndicator(
-                                  color: Colors.white,
-                                  strokeWidth: 2,
+                            )
+                          else
+                            ConstrainedBox(
+                              constraints: BoxConstraints(maxHeight: 200),
+                              child: SingleChildScrollView(
+                                child: Column(
+                                  children: List.generate(
+                                    _currentTeam!.team_members!.length,
+                                        (index) {
+                                      final memberId = _currentTeam!.team_members![index];
+                                      final isCurrentUser = memberId == _userController.userName.value;
+                                      final displayName = _memberNames[memberId] ?? memberId;
+
+                                      return Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                            vertical: 4.0, horizontal: 20),
+                                        child: Row(
+                                          children: [
+                                            Icon(
+                                              isCurrentUser ? Icons.person : Icons.person_outline,
+                                              color: isCurrentUser ? Colors.blue : Colors.grey,
+                                            ),
+                                            SizedBox(width: 8),
+                                            Expanded(
+                                              child: Text(
+                                                displayName + (isCurrentUser ? ' (You)' : ''),
+                                                style: TextStyle(
+                                                  fontSize: 16,
+                                                  fontWeight: isCurrentUser ? FontWeight.bold : FontWeight.normal,
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      );
+                                    },
+                                  ),
                                 ),
-                              )
-                                  : Text(
-                                "Join Team",
-                                style: TextStyle(color: Colors.white),
                               ),
                             ),
-                          ],
+                        ],
+                      ),
+                      SizedBox(height: 12),
+                      // Leave Team Button
+                      OutlinedButton(
+                        style: OutlinedButton.styleFrom(
+                          backgroundColor: Colors.red.shade400,
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 30, vertical: 12),
+                          side: BorderSide.none,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(8),
+                          ),
                         ),
-                      ],
-                    ),
+                        onPressed: () => _showLeaveDialog(context),
+                        child: const Text(
+                          'Leave Team',
+                          style: TextStyle(color: Colors.white, fontSize: 16),
+                        ),
+                      ),
+                    ],
                   ),
-              ],
-            ),
+                ),
+
+              // Create Team Section
+              Text(
+                'Create team',
+                style: TextStyle(
+                    color: _userHasTeam ? Colors.grey : Colors.black,
+                    fontSize: 28
+                ),
+              ),
+              OutlinedButton(
+                onPressed: (_isLoading || _userHasTeam) ? null : _createTeam,
+                style: OutlinedButton.styleFrom(
+                  backgroundColor: _userHasTeam ? Colors.grey : Colors.blue,
+                  padding: EdgeInsets.symmetric(horizontal: 30, vertical: 15),
+                ),
+                child: _isLoading
+                    ? SizedBox(
+                  height: 20,
+                  width: 20,
+                  child: CircularProgressIndicator(
+                    color: Colors.white,
+                    strokeWidth: 2,
+                  ),
+                )
+                    : Text(
+                  _userHasTeam ? 'Already in team' : 'Create new team',
+                  style: TextStyle(color: Colors.white),
+                ),
+              ),
+
+              // Divider
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Container(
+                    margin: EdgeInsets.symmetric(horizontal: 10),
+                    width: Get.width / 3,
+                    height: 1,
+                    color: Colors.black,
+                  ),
+                  Text('or'),
+                  Container(
+                    margin: EdgeInsets.symmetric(horizontal: 10),
+                    width: Get.width / 3,
+                    height: 1,
+                    color: Colors.black,
+                  ),
+                ],
+              ),
+
+              // Find Team Section
+              Text(
+                'Find a team',
+                style: TextStyle(
+                    color: _userHasTeam ? Colors.grey : Colors.black,
+                    fontSize: 28
+                ),
+              ),
+
+              // Search Field
+              Padding(
+                padding: EdgeInsets.symmetric(horizontal: Get.width / 8),
+                child: TextField(
+                  controller: _searchController,
+                  enabled: !_userHasTeam,
+                  decoration: InputDecoration(
+                    hintText: _userHasTeam
+                        ? "You're already in a team"
+                        : "Enter team code (e.g., ABC123456)",
+                    border: OutlineInputBorder(
+                      borderSide: BorderSide(
+                          color: _userHasTeam ? Colors.grey : Colors.blue,
+                          width: 2
+                      ),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderSide: BorderSide(
+                          color: _userHasTeam ? Colors.grey : Colors.blue,
+                          width: 2
+                      ),
+                    ),
+                    suffixIcon: _isSearching
+                        ? Padding(
+                      padding: EdgeInsets.all(12),
+                      child: SizedBox(
+                        height: 20,
+                        width: 20,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                        ),
+                      ),
+                    )
+                        : null,
+                  ),
+                  onSubmitted: _userHasTeam ? null : (_) => _searchTeam(),
+                ),
+              ),
+
+              // Search Button
+              OutlinedButton(
+                onPressed: (_isSearching || _userHasTeam) ? null : _searchTeam,
+                style: OutlinedButton.styleFrom(
+                  backgroundColor: _userHasTeam ? Colors.grey : Colors.blue,
+                  padding: EdgeInsets.symmetric(horizontal: 30, vertical: 15),
+                ),
+                child: Text(
+                  _userHasTeam ? 'Already in team' : 'Search',
+                  style: TextStyle(color: Colors.white),
+                ),
+              ),
+
+              // Error Message
+              if (_errorMessage != null)
+                Container(
+                  margin: EdgeInsets.symmetric(horizontal: Get.width / 8),
+                  padding: EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Colors.red.shade100,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: Colors.red.shade300),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(Icons.error_outline, color: Colors.red, size: 20),
+                      SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          _errorMessage!,
+                          style: TextStyle(color: Colors.red.shade700),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+
+              // Found Team Display
+              if (_foundTeam != null && !_userHasTeam)
+                Container(
+                  margin: EdgeInsets.symmetric(horizontal: Get.width / 8),
+                  padding: EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: Colors.green.shade50,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: Colors.green.shade300),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(Icons.group, color: Colors.green, size: 24),
+                          SizedBox(width: 8),
+                          Text(
+                            "Team Found!",
+                            style: TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.bold,
+                              color: Colors.green.shade700,
+                            ),
+                          ),
+                        ],
+                      ),
+                      SizedBox(height: 8),
+                      Text("Code: ${_foundTeam!.team_code}"),
+                      Text("Members: ${_foundTeam!.team_members?.length ?? 0}"),
+                      SizedBox(height: 12),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                        children: [
+                          OutlinedButton(
+                            onPressed: _showTeamInfo,
+                            style: OutlinedButton.styleFrom(
+                              side: BorderSide(color: Colors.blue),
+                            ),
+                            child: Text(
+                              "View Details",
+                              style: TextStyle(color: Colors.blue),
+                            ),
+                          ),
+                          ElevatedButton(
+                            onPressed: _isLoading ? null : _joinTeam,
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: Colors.green,
+                            ),
+                            child: _isLoading
+                                ? SizedBox(
+                              height: 20,
+                              width: 20,
+                              child: CircularProgressIndicator(
+                                color: Colors.white,
+                                strokeWidth: 2,
+                              ),
+                            )
+                                : Text(
+                              "Join Team",
+                              style: TextStyle(color: Colors.white),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+            ],
           ),
         ),
       ),
